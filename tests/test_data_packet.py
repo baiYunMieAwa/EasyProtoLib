@@ -1,8 +1,11 @@
 from easyprotolib.data_packet import MCCChunkDataAndUpdateLight
+from easyprotolib.data_packet import (
+    MCSHandshake, MCSRequestStatus, MCCResponseStatus, MCCKeepAlive,
+)
 from easyprotolib.datatypes import MCPVarInt, MCPHeightMap, MCPLightData, MCPChunkData
 from easyprotolib.gameobjects import *
 
-from easyprotolib.data_packet import STATE_PLAY, MCNetConnect2Client, MCNetConnect2Server
+from easyprotolib.net import STATE_STATE, STATE_PLAY, MCNetConnect2Client, MCNetConnect2Server
 
 
 class Bedrock(MCBlock):
@@ -82,6 +85,8 @@ config_b_s.set_compression(0)
 config_a_c = MCNetConnect2Server(state=STATE_PLAY)
 config_b_c = MCNetConnect2Server(state=STATE_PLAY)
 config_b_c.set_compression(0)
+config_b_c._debug = True
+config_b_s._debug = True
 MCCChunkDataAndUpdateLight.set_get_world_data(lambda config: (384, -64))
 
 def test_MCCChunkDataAndUpdateLight_pack():
@@ -98,9 +103,14 @@ def test_MCCChunkDataAndUpdateLight_pack():
     packet = MCCChunkDataAndUpdateLight(x=0, z=0, Heightmap=heightmap, data=chunk_data,
                                            LightData=light)
     result = config_a_s.pack(packet)
-    config_a_c.unpack(result)
+    result2 = config_a_c._unpack(result)
+
+    assert result2["length"] == len(result)
+
     result = config_b_s.pack(packet)
-    config_b_c.unpack(result)
+    result2 = config_b_c._unpack(result)
+
+    assert result2["length"] == len(result)
 
 
 def _test_MCCChunkDataAndUpdateLight_unpack():
@@ -108,7 +118,47 @@ def _test_MCCChunkDataAndUpdateLight_unpack():
     data = f.read()
     data = MCPVarInt(len(data)).serialize() + data
     f.close()
-    result = config_a_c.unpack(data)
+    result = config_a_c._unpack(data)
     f = open("tests/chunk_data_and_light_update.out", "w", encoding="utf-8")
     print(result, file=f)
     f.close()
+
+
+def test_MCSHandshake_pack():
+    conn = MCNetConnect2Server()
+    packet = MCSHandshake(ProtocolVersion=758, ServerAddress="localhost", NextState=1)
+    data = conn.pack(packet)
+    assert isinstance(data, bytearray) and len(data) > 0
+
+
+def test_MCSRequestStatus():
+    conn = MCNetConnect2Server(STATE_STATE)
+    data = conn.pack(MCSRequestStatus())
+    # 长度 1 + 包 ID 0x00
+    assert bytes(data) == b"\x01\x00"
+
+
+def test_MCCResponseStatus_unpack():
+    from easyprotolib.datatypes import MCPString
+
+    conn = MCNetConnect2Server(STATE_STATE)
+    payload = ('{"description":{"text":"A Minecraft Server"},'
+               '"players":{"max":20,"online":0},'
+               '"version":{"name":"Paper 1.18.2","protocol":758}}')
+    body = MCPString.fast_serialize(payload)
+    inner = b"\x00" + body
+    data = MCPVarInt.fast_serialize(len(inner)) + inner
+
+    result = conn._unpack(data)
+    assert result["packet"] == MCCResponseStatus
+    assert result["result"]["Response"]["version"]["protocol"] == 758
+    assert result["result"]["Response"]["description"]["text"] == "A Minecraft Server"
+
+
+def test_MCCKeepAlive_roundtrip():
+    sender = MCNetConnect2Client(STATE_PLAY)
+    receiver = MCNetConnect2Server(STATE_PLAY)
+    data = sender.pack(MCCKeepAlive(ID=-1))
+    result = receiver._unpack(data)
+    assert result["packet"] == MCCKeepAlive
+    assert result["result"]["ID"] == -1

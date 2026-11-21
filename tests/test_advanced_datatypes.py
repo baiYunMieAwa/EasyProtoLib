@@ -1,5 +1,6 @@
 from easyprotolib.datatypes import MCPChunkData, MCPBlockPaletteContainer, MCPLightData, MCPHeightMap
 from easyprotolib.gameobjects import *
+from easyprotolib.datatypes import MCPBitSet
 import random
 import pytest
 
@@ -283,3 +284,49 @@ def test_setitem_tuple_key():
     data[idx] = 4
     assert c[idx] == 4
     assert read_all(c) == data
+
+
+@pytest.mark.parametrize("bits", [
+    [True] * 10,
+    [False] * 10,
+    [True, False, True, False],
+    [i % 3 == 0 for i in range(100)],
+    [True] * 64,
+    [True] * 65,
+    [False] * 128,
+])
+def test_MCPBitSet(bits):
+    bs = MCPBitSet(bits)
+    data = bs.serialize()
+    result, length = MCPBitSet.set_data(len(bits)).deserialize(data, 0)
+    assert result == bits
+    assert length == len(data)
+
+
+def test_MCPBitSet_empty():
+    bs = MCPBitSet([])
+    assert bytes(bs.serialize()) == b"\x00"
+
+
+def test_MCLightData_get_set_light():
+    light = MCPLightData.set_world_data(384, -64)(data1, data2)
+    light.generate_empty_mask()
+    light.init_data()
+
+    # 改一个点到 0 再改回来
+    light.set_light_data(0, 0, 0, 0, 0)
+    assert light.get_light_data(0, 0, 0, 0) == 0
+    light.set_light_data(0, 0, 0, 0, 15)
+    assert light.get_light_data(0, 0, 0, 0) == 15
+    # block light
+    light.set_light_data(5, 10, 7, 1, 12)
+    assert light.get_light_data(5, 10, 7, 1) == 12
+
+
+def test_MCBlockPaletteContainer_single_to_direct():
+    """单值 -> 间接 -> 直接（跨模式跳转）"""
+    data = [5] * 4096
+    c = MCPBlockPaletteContainer(data)
+    for i in range(4096):
+        c[i] = i
+    assert list(c) == list(range(4096))

@@ -1,8 +1,8 @@
 import random
 from typing import Callable
+from ast import literal_eval
 
 import easyprotolib.datatypes as datatypes
-from ast import literal_eval
 
 
 def load_test_cases(name: str) -> list[tuple[..., bytearray]]:
@@ -58,3 +58,38 @@ def test_MCVarIntArray():
 def test_MCLongArray():
     _test_MCPObjectArray(datatypes.MCPLongArray, mc_long_test)
     _test_MCPObjectArray_rw(datatypes.MCPLongArray, lambda: random.randint(-(1 << 63), (1 << 63) - 1))
+
+
+def test_MCIdentifierArray():
+    data = ["minecraft:stone", "minecraft:dirt", "foo:bar"]
+    _test_MCPObjectArray(datatypes.MCPIdentifierArray, data)
+
+    data = ["minecraft:stone"] * 1024
+    arr = datatypes.MCPIdentifierArray(data)
+    for i in range(1024):
+        assert arr[i] == data[i]
+
+
+def test_MCUnsignedByteArrayArray():
+    data = [[1, 2, 3], [4, 5], [6, 7, 8, 9]]
+    arr = datatypes.MCPUnsignedByteArrayArray(data)
+    serialized = arr.serialize()
+    parsed, length = datatypes.MCPUnsignedByteArrayArray.deserialize(serialized)
+    assert parsed == data
+    assert length == len(serialized)
+
+
+def test_MCUnsignedByteArrayArray_rw():
+    data = [[i, i + 1, i + 2] for i in range(64)]
+    arr = datatypes.MCPUnsignedByteArrayArray(data)
+    for i in range(64):
+        sub = arr[i]
+        assert list(sub) == data[i]
+
+
+def test_MCAngleArray_roundtrip():
+    data = [0.0, 90.0, 180.0, 270.0]
+    serialized = datatypes.MCPAngleArray(data).serialize()
+    parsed = datatypes.MCPAngleArray.deserialize(serialized)[0]
+    for i, v in enumerate(parsed):
+        assert abs(v - data[i]) < 0.01

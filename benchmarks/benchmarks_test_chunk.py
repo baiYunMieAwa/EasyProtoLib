@@ -1,7 +1,8 @@
 import gc
 
 from easyprotolib.datatypes import MCPLightData, MCPHeightMap, MCPChunkData
-from easyprotolib.data_packet import MCCChunkDataAndUpdateLight, MCNetConnect2Server, STATE_PLAY
+from easyprotolib.data_packet import MCCChunkDataAndUpdateLight
+from easyprotolib.net import MCNetConnect2Server, STATE_PLAY
 from easyprotolib.gameobjects import *
 from timing import *
 
@@ -131,4 +132,4 @@ with Timing("MCPLightData 反序列化"):
 
 with Timing("区块数据包反序列化"):
     MCCChunkDataAndUpdateLight.set_get_world_data(lambda config: (384, -64))
-    connect.unpack(data)
+    connect._unpack(data)

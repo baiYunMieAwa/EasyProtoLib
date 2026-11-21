@@ -209,7 +209,7 @@ class MCPByte(MCPObject):
 
     @staticmethod
     def _obj_deserialize(data: bytearray, offset=0) -> tuple[int, int]:
-        return int.from_bytes(data[offset:offset + 1], byteorder='big', signed=True), 1
+        return (data[offset] ^ 0x80) - 0x80, 1
 
     @staticmethod
     def fast_serialize(data: int) -> bytes:
@@ -405,15 +405,15 @@ class MCPAngle(MCPObject):
         super().__init__(data % 360)
 
     def _obj_serialize(self) -> bytes:
-        return MCPByte.fast_serialize(_round(self.data / 1.40625) & 0xff)
+        return (_round(self.data / 1.40625) & 0xff).to_bytes(1, byteorder='big', signed=False)
 
     @staticmethod
     def _obj_deserialize(data: bytearray, offset=0) -> tuple[float, int]:
-        return MCPByte._obj_deserialize(data, offset)[0] * 1.40625, 1
+        return data[offset] * 1.40625, 1
 
     @staticmethod
     def fast_serialize(data: int | float) -> bytes:
-        return MCPByte.fast_serialize(_round(data / 1.40625) & 0xff)
+        return (_round(data / 1.40625) & 0xff).to_bytes(1, byteorder='big', signed=False)
 
 
 class MCPVarInt(MCPObject):
@@ -535,7 +535,7 @@ class MCPString(MCPObject):
     @staticmethod
     def _obj_deserialize(data: bytearray, offset=0) -> tuple[str, int]:
         str_len, varint_len = MCPVarInt._obj_deserialize(data, offset)
-        text = data[varint_len: varint_len + str_len].decode("utf-8")
+        text = data[varint_len + offset: varint_len + str_len + offset].decode("utf-8")
         return text, varint_len + str_len
 
     @staticmethod
@@ -584,22 +584,24 @@ class MCPJSONTextComponent(MCPString):
         return json.loads(data), length
 
 
-class MCPPosition(MCPLong):
+class MCPPosition(MCPUnsignedLong):
     length = 8
 
-    def __init__(self, x: int, y: int, z: int):
+    def __init__(self, pos: tuple[int, int, int]):
+        x, y, z = pos
         data = ((x & 0x3FFFFFF) << 38) | ((z & 0x3FFFFFF) << 12) | (y & 0xFFF)
         super().__init__(data)
 
     @staticmethod
     def _obj_deserialize(data: bytearray, offset=0) -> tuple[tuple[int, int, int], int]:
-        data = MCPLong._obj_deserialize(data, offset)[0]
+        data = MCPUnsignedLong._obj_deserialize(data, offset)[0]
+        # [x(26位)][z(26位)][y(12位)]
         x = data >> 38
-        y = data & ((1 << 12) - 1)
-        z = data & ((1 << 38) - 1) >> 12
-        if x >= 1 << 25: x -= 1 << 26
-        if y >= 1 << 11: y -= 1 << 12
-        if z >= 1 << 25: z -= 1 << 26
+        z = (data >> 12) & 0x3FFFFFF
+        y = data & 0xFFF
+        if x >= 0x2000000   : x -= 0x4000000
+        if y >= 0x800       : y -= 0x1000
+        if z >= 0x2000000   : z -= 0x4000000
         return (x, y, z), 8
 
 
@@ -775,7 +777,7 @@ class MCPDependentObject(MCPObject):
     def _obj_serialize(self) -> bytearray:
         if self.judge_mcobject(self.data[0]):
             return self.data[0] + self.data[1]
-        return self.data[0].pack()
+        return self.data[0].serialize()
 
     @classmethod
     def _obj_deserialize(cls, data: bytearray, offset=0) -> tuple[tuple, int]:
@@ -825,7 +827,7 @@ class MCPStruct(MCPObject):
             if isinstance(value, str) and value.upper() == "PASS":
                 continue
             elif not isinstance(value, field[1]):
-                raise TypeError(f"字段 {field[0]} 类型有误: 预期 {field[1].__name__}, 实际 {value.__name__}")
+                raise TypeError(f"字段 {field[0]} 类型有误: 预期 {field[1].__name__}, 实际 {value.__class__.__name__}")
             if hasattr(field[1], "__MCObjectSetter__") and field[1].__MCObjectSetter__:
                 value = MCPObjectDuplicator(field[1], value)
             result += value

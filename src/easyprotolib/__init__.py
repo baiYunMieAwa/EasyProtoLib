@@ -3,9 +3,9 @@
 
 debug = False
 
-from . import datatypes, gameobjects, data_packet, err, map
+from . import datatypes, gameobjects, data_packet, err, map, net
 
 if debug:
     from .datatypes.basic_datatypes import MCPDependentObject, MCPStruct
 
-__version__ = "0.6.1"
+__version__ = "0.8.0"

@@ -1,7 +1,7 @@
 from typing import Any
 
 from mutf8 import encode_modified_utf8, decode_modified_utf8
-from .basic_datatypes import MCPObject, MCPUnsignedByte, MCPUnsignedShort, MCPByte, MCPShort, MCPInt, MCPLong, MCPFloat, MCPDouble, MCPUnsignedLong
+from .basic_datatypes import MCPObject, MCPFloat, MCPDouble, MCPUnsignedLong
 
 
 class MCPNBT(MCPObject):
@@ -11,7 +11,7 @@ class MCPNBT(MCPObject):
     def __init__(self, name: tuple[str, Any] | str, data=None):
         if isinstance(name, tuple):
             self.name = name[0]
-            super().__init__(self.name[1])
+            super().__init__(name[1])
         else:
             if data is None:
                 raise ValueError("请传入 data")
@@ -22,27 +22,27 @@ class MCPNBT(MCPObject):
         # [标签ID][标签名字节数][mutf-8编码的标签名][负载]
         # [1B][2B][...][...]
         if self.name == "":
-            return bytearray(MCPUnsignedByte.fast_serialize(self.id)) + b'\x00\x00' + self._nbt_serialize(self.data)
+            return bytearray(self.id.to_bytes()) + b'\x00\x00' + self._nbt_serialize(self.data)
         name = encode_modified_utf8(self.name)
-        return MCPUnsignedByte.fast_serialize(self.id) + MCPUnsignedShort(len(name)) + name + self._nbt_serialize(self.data)
+        return bytearray(self.id.to_bytes()) + len(name).to_bytes(2) + name + self._nbt_serialize(self.data)
 
     @classmethod
     def fast_serialize(cls, data: tuple[str, Any]) -> bytearray | bytes:
         if data[0] == "":
-            return bytearray(MCPUnsignedByte.fast_serialize(cls.id)) + b'\x00\x00' + cls._nbt_serialize(data[1])
+            return bytearray(cls.id.to_bytes()) + b'\x00\x00' + cls._nbt_serialize(data[1])
         name = encode_modified_utf8(data[0])
-        return bytearray(MCPUnsignedByte.fast_serialize(cls.id)) + MCPUnsignedShort(len(name)) + name + cls._nbt_serialize(data[1])
+        return bytearray(cls.id.to_bytes()) + len(name).to_bytes(2) + name + cls._nbt_serialize(data[1])
 
     @staticmethod
     def _obj_deserialize(data: bytearray, offset=0) -> tuple[tuple[type['MCPNBT'], str, ...], int]:
-        old_offset = offset
         id = data[offset]
+        if id == 0:
+            return (TAGEnd, "", None), 1
+        old_offset = offset
         tag = NBT_tag_id[id]
-        if tag == TAGEnd:
-            return (tag, "", None), 1
         offset += 1
-        name_length, l = MCPUnsignedShort._obj_deserialize(data, offset)
-        offset += l
+        name_length = int.from_bytes(data[offset:offset + 2], byteorder='big', signed=False)
+        offset += 2
         name = decode_modified_utf8(data[offset:offset+name_length])
         offset += name_length
         result = tag._nbt_deserialize(data[offset:])
@@ -50,14 +50,12 @@ class MCPNBT(MCPObject):
 
     @classmethod
     def get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
-        tag = NBT_tag_id[data[offset]]
-        if tag == TAGEnd:
+        if data[offset] == 0:
             return 1
+        tag = NBT_tag_id[data[offset]]
         offset += 1
-        name_length, l = MCPUnsignedShort._obj_deserialize(data, offset)
-        offset += l
-        offset += name_length
-        return 1 + l + name_length + tag._nbt_get_length(data, offset)
+        name_length = int.from_bytes(data[offset:offset + 2], byteorder='big', signed=False)
+        return 3 + name_length + tag._nbt_get_length(data, offset + 2 + name_length)
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int: ...
@@ -97,7 +95,7 @@ class TAGEnd(MCPNBT):
     id = 0x00
 
     def __init__(self):
-        super().__init__("", None)
+        super().__init__(("", None))
 
     @classmethod
     def fast_serialize(cls, data: tuple[str, ...]) -> bytes:
@@ -126,11 +124,11 @@ class TAGByte(MCPNBT):
 
     @staticmethod
     def _nbt_serialize(data) -> bytes:
-        return MCPByte.fast_serialize(data)
+        return data.to_bytes(1, byteorder='big', signed=True)
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[int, int]:
-        return MCPByte._obj_deserialize(data)
+        return (data[0] ^ 0x80) - 0x80, 1
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
@@ -146,11 +144,11 @@ class TAGShort(MCPNBT):
 
     @staticmethod
     def _nbt_serialize(data) -> bytes:
-        return MCPShort.fast_serialize(data)
+        return data.to_bytes(2, byteorder='big', signed=True)
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[int, int]:
-        return MCPShort._obj_deserialize(data)
+        return int.from_bytes(data[0:2], byteorder='big', signed=True), 2
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
@@ -166,11 +164,11 @@ class TAGInt(MCPNBT):
 
     @staticmethod
     def _nbt_serialize(data) -> bytes:
-        return MCPInt.fast_serialize(data)
+        return data.to_bytes(4, byteorder='big', signed=True)
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[int, int]:
-        return MCPInt._obj_deserialize(data)
+        return int.from_bytes(data[0:4], byteorder='big', signed=True), 4
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
@@ -186,11 +184,11 @@ class TAGLong(MCPNBT):
 
     @staticmethod
     def _nbt_serialize(data) -> bytes:
-        return MCPLong.fast_serialize(data)
+        return data.to_bytes(8, byteorder='big', signed=True)
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[int, int]:
-        return MCPLong._obj_deserialize(data)
+        return int.from_bytes(data[0:8], byteorder='big', signed=True), 8
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
@@ -244,12 +242,13 @@ class TAGArray(MCPNBT):
     @classmethod
     def _nbt_serialize(cls, data) -> bytearray:
         # [元素个数]([元素负载][...])
-        return bytearray(MCPInt.fast_serialize(len(data))) + bytearray().join([cls.tag_type(i).serialize() for i in data])
+        return bytearray(len(data).to_bytes(4, byteorder='big', signed=True)) + bytearray().join([cls.tag_type.fast_serialize(i) for i in data])
 
     # noinspection DuplicatedCode
     @classmethod
     def _nbt_deserialize(cls, data: bytearray) -> tuple[list[int], int]:
-        length, offset = MCPInt._obj_deserialize(data)
+        length = int.from_bytes(data[0:4], byteorder='big', signed=True)
+        offset = 4
         result = []
         for i in range(length):
             t = cls.tag_type._obj_deserialize(data, offset)
@@ -259,7 +258,10 @@ class TAGArray(MCPNBT):
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
-        length, offset2 = MCPInt._obj_deserialize(data, offset)
+        length = int.from_bytes(data[offset:offset + 4], byteorder='big')
+        if cls.tag_type.length > 0:
+            return length * cls.tag_type.length + 4
+        offset2 = 4
         for i in range(length):
             offset2 += cls.tag_type.get_length(data, offset2 + offset)
         return offset2
@@ -268,7 +270,20 @@ class TAGArray(MCPNBT):
 class TAGByteArray(TAGArray):
     """MC-NBT数据类型 字节数组"""
     id = 0x07
-    tag_type = MCPByte
+
+    @classmethod
+    def _nbt_serialize(cls, data) -> bytearray:
+        return bytearray(len(data).to_bytes(4, byteorder='big', signed=True)) + bytearray().join([i.to_bytes(1, signed=True) for i in data])
+
+    # noinspection DuplicatedCode
+    @classmethod
+    def _nbt_deserialize(cls, data: bytearray) -> tuple[list[int], int]:
+        length = int.from_bytes(data[0:4], byteorder='big', signed=True)
+        return [(data[i] ^ 0x80) - 0x80 for i in range(4, length + 4)], length + 4
+
+    @classmethod
+    def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
+        return int.from_bytes(data[offset:offset + 4], byteorder='big') + 4
 
 
 class TAGString(MCPNBT):
@@ -282,17 +297,17 @@ class TAGString(MCPNBT):
     def _nbt_serialize(data) -> bytes:
         # [字符串字节数][mutf-8编码的字符串]
         data = encode_modified_utf8(data)
-        return MCPUnsignedShort.fast_serialize(len(data)) + data
+        return len(data).to_bytes(2, byteorder='big', signed=False) + data
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[str, int]:
-        length, l = MCPUnsignedShort._obj_deserialize(data)
-        result = decode_modified_utf8(data[l:l + length])
-        return result, length + l
+        length = int.from_bytes(data[0:2], byteorder='big', signed=False)
+        result = decode_modified_utf8(data[2:2 + length])
+        return result, length + 2
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
-        return sum(MCPUnsignedShort._obj_deserialize(data, offset))
+        return int.from_bytes(data[offset:offset + 2], byteorder='big', signed=False) + 2
 
 
 class TAGList(MCPNBT):
@@ -310,34 +325,44 @@ class TAGList(MCPNBT):
             # 后4个 0x00 表示列表元素个数(Int), 在列表为空时, 元素个数始终为 0
             return bytearray(5)
         result = bytearray(0)
-        result += MCPUnsignedByte.fast_serialize(data[0].id)
-        result += MCPInt.fast_serialize(len(data))
+        result += bytearray(data[0].id.to_bytes())
+        result += len(data).to_bytes(4, byteorder='big', signed=True)
         for i in data:
-            result += i._nbt_serialize()
+            result += i._nbt_serialize(i.data)
         return result
 
     @staticmethod
     def _nbt_deserialize(data: bytearray) -> tuple[list, int]:
-        id, offset = MCPUnsignedByte._obj_deserialize(data)
-        tag = NBT_tag_id[id]
-        num, l = MCPInt._obj_deserialize(data, offset)
-        offset += l
+        tag = NBT_tag_id[data[0]]
+        num = int.from_bytes(data[1:5], byteorder='big', signed=True)
+        offset = 5
         result = []
-        for i in range(num):
-            t = tag._nbt_deserialize(data[offset:])
-            result.append(tag("", t[0]))
-            offset += t[1]
+        if data[0] <= 0x06:
+            tag_length = tag._nbt_get_length()
+            for i in range(num):
+                t = tag._nbt_deserialize(data[offset:offset+tag_length])
+                result.append(tag("", t[0]))
+                offset += t[1]
+        else:
+            for i in range(num):
+                t = tag._nbt_deserialize(data[offset:])
+                result.append(tag("", t[0]))
+                offset += t[1]
         return result, offset
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
-        id, offset2 = MCPUnsignedByte._obj_deserialize(data, offset)
+        if (id := data[offset]) == 0:
+            return 5
+        old_offset = offset
         tag = NBT_tag_id[id]
-        num, l = MCPInt._obj_deserialize(data, offset2 + offset)
-        offset2 += l
+        offset += 5
+        num = int.from_bytes(data[offset - 4:offset], byteorder='big', signed=True)
+        if id <= 0x06:
+            return 5 + tag._nbt_get_length() * num      # 这些类型的长度和 data 无关
         for i in range(num):
-            offset2 += tag._nbt_get_length(data, offset2 + offset)
-        return offset2
+            offset += tag._nbt_get_length(data, offset)
+        return offset - old_offset
 
 
 class TAGCompound(MCPNBT):
@@ -365,24 +390,49 @@ class TAGCompound(MCPNBT):
 
     @classmethod
     def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
-        offset2 = 0
+        old_offset = offset
         while True:
-            if data[offset2 + offset] == 0:
-                return offset2 + 1
-            length = MCPNBT.get_length(data, offset2 + offset)
-            offset2 += length
+            if data[offset] == 0:
+                return offset - old_offset + 1
+            offset += MCPNBT.get_length(data, offset)
 
 
 class TAGIntArray(TAGArray):
     """MC-NBT数据类型 整型数组"""
     id = 0x0B
-    tag_type = MCPInt
+    @classmethod
+    def _nbt_serialize(cls, data) -> bytearray:
+        # [元素个数]([元素负载][...])
+        return bytearray(len(data).to_bytes(4, byteorder='big', signed=True)) + bytearray().join([i.to_bytes(4, byteorder='big', signed=True) for i in data])
+
+    # noinspection DuplicatedCode
+    @classmethod
+    def _nbt_deserialize(cls, data: bytearray) -> tuple[list[int], int]:
+        length = int.from_bytes(data[0:4], byteorder='big', signed=True)
+        return [int.from_bytes(data[i:i + 4], signed=True) for i in range(4, (length + 1) << 2, 4)], (length + 1) << 2
+
+    @classmethod
+    def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
+        return (int.from_bytes(data[offset:offset + 4], byteorder='big') + 1) << 2
 
 
 class TAGLongArray(TAGArray):
     """MC-NBT数据类型 长整型数组"""
     id = 0x0C
-    tag_type = MCPLong
+    @classmethod
+    def _nbt_serialize(cls, data) -> bytearray:
+        # [元素个数]([元素负载][...])
+        return bytearray(len(data).to_bytes(4, byteorder='big', signed=True)) + bytearray().join([i.to_bytes(8, byteorder='big', signed=True) for i in data])
+
+    # noinspection DuplicatedCode
+    @classmethod
+    def _nbt_deserialize(cls, data: bytearray) -> tuple[list[int], int]:
+        length = int.from_bytes(data[0:4], byteorder='big', signed=True)
+        return [int.from_bytes(data[i:i + 8], byteorder='big', signed=True) for i in range(4, (length << 3) + 4, 8)], (length << 3) + 4
+
+    @classmethod
+    def _nbt_get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
+        return (int.from_bytes(data[offset:offset + 4], byteorder='big') << 3) + 4
 
 
 class TAGUnsignedLongArray(TAGArray):
@@ -422,5 +472,6 @@ __all__ = [
     "TAGCompound",
     "TAGIntArray",
     "TAGLongArray",
-    "TAGUnsignedLongArray"
+    "TAGUnsignedLongArray",
+    "MCPNBT"
 ]

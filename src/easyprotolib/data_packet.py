@@ -4,174 +4,9 @@ from typing import Callable
 from .datatypes import MCPHeightMap, MCPChunkData, MCPBlockEntities, MCPLightData, MCPIdentifierArray, TAGCompound
 from .datatypes.basic_datatypes import *
 from .datatypes.command_datatypes import MCPCommandGraph
-from .err import MCPacketNotFound, MCUnpackError
-from .map import MCPacketMap, MCConnectMap
+from .map import MCPacketMap
 import time
 import random
-import zlib
-
-
-SIDE_SERVER  = C2S  = 0
-SIDE_CLIENT  = S2C  = 1
-
-STATE_HANDSHAKE     = 0
-STATE_STATE         = 1
-STATE_LOGIN         = 2
-STATE_PLAY          = 3
-STATE_CONFIGURATION = 4
-
-
-class MCNetConnect:
-    """连接类 - 管理MC网络连接
-
-    Attributes:
-        state: 连接所处的状态
-        direction: 连接方向, 负责指明谁是客户端, 谁是服务端
-        compression_threshold: 压缩阈值, 当数据包长度 >= compression_threshold >= 0时, 将压缩数据包
-        id: 连接标识符
-    """
-    def __init__(self, direction: int, state: int = STATE_HANDSHAKE, id: int = None):
-        self.state = state
-        self.direction = direction
-        self.compression_threshold = -1
-        if id is None:
-            id = MCConnectMap.get_new_id()
-        self.id = id
-
-    def set_state(self, new_state: int):
-        """设置连接状态
-
-        Args:
-            new_state: 新状态
-        """
-        self.state = new_state
-
-    def set_compression(self, threshold: int):
-        self.compression_threshold = threshold
-
-    def pack(self, packet: 'MCPacket') -> bytearray:
-        """数据包构建函数
-        
-        Args:
-            packet: 数据包类
-
-        Return:
-            构建结果
-        """
-        result = bytearray(b'')
-        for index, field in enumerate(packet.fields):
-            value = None
-            field_name = packet._fields_name[index]
-            field_type = field[1]
-            field_default = field[2]
-            for key in packet.data:
-                if self._standardization(key) == field_name:
-                    value = packet.data[key]
-            if value is None:
-                value = field_default
-            elif value is None:
-                raise ValueError("字段不完整")
-            elif not isinstance(value, (field_type, MCPVoid)):
-                if isinstance(value, MCPObject):
-                    raise TypeError(f"字段 {field[0]} 类型有误: 预期 {field_type.__name__}, 实际 {value.__name__}")
-                else:
-                    value = field_type(value)
-            if field_type.__MCObjectSetter__:
-                value = MCPObjectDuplicator(field_type, value)
-            result += value
-        packet_id = MCPVarInt.fast_serialize(packet.packet_id)
-
-        if self.compression_threshold < 0:
-            result[:0] = MCPVarInt.fast_serialize(len(result)) + packet_id
-            return result
-
-        result[:0] = packet_id
-
-        if len(result) >= self.compression_threshold:  # 需压缩
-            data_length = MCPVarInt.fast_serialize(len(result))
-            result = zlib.compress(result)
-        else:
-            data_length = MCPVarInt.fast_serialize(0)
-        packet_length = MCPVarInt.fast_serialize(len(result) + len(data_length))
-        return packet_length + data_length + result
-
-    def unpack(self, data: bytearray | bytes) -> dict | None:
-        """数据包解析函数
-
-        Return:
-            解析结果, 如为 None 则代表数据包不完整
-
-        Raises:
-            MCPacketNotFound: 当找不到满足指定条件(方向, 状态, 数据包ID)的数据包类时抛出
-            MCUnpackError: 当解析数据包出错时抛出
-            zlib.error: 当解压数据包出错时爆出
-        """
-        if len(data) == 0:
-            return None
-
-        try:
-            if self.compression_threshold >= 0:
-                packet_length = MCPVarInt.deserialize(data)
-                data_length = MCPVarInt.deserialize(data, packet_length[1])
-                if len(data) < packet_length[0] + packet_length[1]:
-                    return None
-                data = data[packet_length[1] + data_length[1]:packet_length[0] + packet_length[1]]
-                if data_length[0] != 0:
-                    data = zlib.decompress(data)
-                packet_head = 0
-                length = data_length[0]
-            else:
-                length, packet_head = MCPVarInt.deserialize(data)
-                if len(data) < length + packet_head:
-                    return None
-        except EOFError:
-            return None
-
-        try:
-            pid, data_head = MCPVarInt.deserialize(data, packet_head)
-        except EOFError:
-            return None
-        try:
-            packet = MCPacketMap.get(self.state, pid, self.direction)
-        except KeyError:
-            raise MCPacketNotFound(
-                f"找不到满足以下条件的数据包类: "
-                f"方向: {("Client -> Server", "Server -> Client")[self.direction]}; 状态: {self.state}; 包ID: {hex(pid)}. ")
-        try:
-            # print(data[packet_head + data_head:length + packet_head][:1000])
-            result = packet._packet_unpack(self, data[packet_head + data_head:length + packet_head])
-        except Exception as e:
-            raise MCUnpackError(f"解析 {packet.__name__} 时发生错误! 错误: {e.__class__.__name__}: {e}")
-        return {"packet": packet, "length": length + packet_head, "result": result, "pid": packet.packet_id}
-
-    @staticmethod
-    def _standardization(name: str):
-        """字段名标准化函数"""
-        return name.replace(" ", "").replace("_", "").replace("-", "").lower()
-
-    @classmethod
-    def set_standardization(cls, func: Callable):
-        """自定义字段名匹配机制
-
-        Args:
-            func: 自定义的字段名标准化函数, 接受一个str参数, 返回一个str
-        """
-        cls.__characterization = func
-
-    @classmethod
-    def disable_standardization(cls):
-        """禁用字段名模糊匹配"""
-        cls.__characterization = lambda x: x
-
-
-class MCNetConnect2Server(MCNetConnect):
-    def __init__(self, state: int = STATE_HANDSHAKE):
-        super().__init__(SIDE_CLIENT, state)
-
-
-class MCNetConnect2Client(MCNetConnect):
-    def __init__(self, state: int = STATE_HANDSHAKE):
-        super().__init__(SIDE_SERVER, state)
 
 
 class MCPacket:
@@ -193,7 +28,7 @@ class MCPacket:
         self.length = -1
 
     @classmethod
-    def _packet_unpack(cls, connect: MCNetConnect, data: bytearray | bytes) -> dict:
+    def _packet_unpack(cls, connect, data: bytearray | bytes) -> dict:
         """数据包的默认解析方法, 子类可重写
 
         Args:
@@ -233,15 +68,15 @@ class MCPacket:
             raise ValueError(f"{cls.__name__} 未设定合法的 `state` 值")
         if cls.direction not in (0, 1):
             raise ValueError(f"{cls.__name__} 未设定合法的 `direction` 值")
-        cls._fields_name = [MCNetConnect._standardization(name) for name, field_type, default in cls.fields]
-        MCPacketMap.set(cls.state, cls.packet_id, cls.direction, cls)
+        MCPacketMap.set(cls)
 
 
 class MCCPacket(MCPacket):
-    direction = S2C
+    direction = 1
+
 
 class MCSPacket(MCPacket):
-    direction = C2S
+    direction = 0
 
 
 class MCCStatePacket(MCCPacket):
@@ -389,7 +224,7 @@ class _WorldDataPacketMixin:
     light = {}
 
     @staticmethod
-    def get_world_data(connect: MCNetConnect) -> tuple[int, int]:
+    def get_world_data(connect) -> tuple[int, int]:
         """用于获取世界数据, 以解析数据包
 
         Args:
@@ -417,7 +252,7 @@ class _WorldDataPacketMixin:
         return light
 
     @classmethod
-    def _get_world_data(cls, connect: MCNetConnect):
+    def _get_world_data(cls, connect):
         world_data = cls.get_world_data(connect)
         if world_data is None:
             raise ValueError(f"请为 `{cls.__name__}` 设置正确的 `get_world_data` 方法")
@@ -438,11 +273,11 @@ class MCCChunkDataAndUpdateLight(MCCPlayPacket, _WorldDataPacketMixin):
         ("X", MCPInt, None),
         ("Z", MCPInt, None),
         ("Heightmap", MCPHeightMap, None),                   # 0~1ms -> 300us
-        ("Data", MCPChunkData, None),                        # 300~360ms -> 140~180ms -> 80~110ms -> 2ms -> 370us
+        ("Data", MCPChunkData, None),                        # 300~360ms -> 140~180ms -> 80~110ms -> 2ms -> 70us
         ("BlockEntities", MCPBlockEntities, MCPBlockEntities([])),
         # 尚未实现实体方块字段, 所以实体方块数量始终为0      (归档)实体方块字段已于 2026/7/23 获得完整实现
         ("TrustEdges", MCPBoolean, MCPBoolean(True)),
-        ("LightData", MCPLightData, None)                    # 260~350ms -> 200~250ms -> 30~50ms -> 13~15ms -> 470us
+        ("LightData", MCPLightData, None)                    # 260~350ms -> 200~250ms -> 30~50ms -> 13~15ms -> 100us
     ]
     packet_id = 0x22
     # 500~600ms -> 460~540ms -> 400~440ms -> [0~1ms] -> 100~130ms -> 15ms~17ms -> 650us
@@ -481,7 +316,7 @@ class MCCUpdateLight(MCCPlayPacket, _WorldDataPacketMixin):
     packet_id = 0x25
 
     @classmethod
-    def _packet_unpack(cls, connect: MCNetConnect, data: bytearray | bytes) -> dict:
+    def _packet_unpack(cls, connect, data: bytearray | bytes) -> dict:
         world_data = cls._get_world_data(connect)
         result = {}
         result["X"], offset = MCPInt.deserialize(data)
@@ -792,17 +627,4 @@ __all__ = [
     'MCSLoginPacket',
     'MCSPlayPacket',
     'MCSConfigurationPacket',
-
-    'MCPacketMap',
-    'MCNetConnect',
-
-    'SIDE_SERVER',
-    'SIDE_CLIENT',
-    'S2C',
-    'C2S',
-    'STATE_PLAY',
-    'STATE_STATE',
-    'STATE_LOGIN',
-    'STATE_CONFIGURATION',
-    'STATE_HANDSHAKE',
 ]

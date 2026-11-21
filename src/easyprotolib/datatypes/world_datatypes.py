@@ -3,6 +3,7 @@ import math
 import array
 import sys
 
+from . import MCPLongArray
 from .array_datatypes import MCPUnsignedByteArrayArray, MCPObjectArray, MCPUnsignedByte
 from .basic_datatypes import MCPObjectSetter, MCPShort, MCPObject, MCPVarInt
 from .advanced_datatypes import MCPBitSet, _pack, _unpack, MCPPaletteContainer
@@ -21,11 +22,11 @@ class _WorldDataMixin:
 
     world_height = -1
     world_min_y  = 0
-    _is_world_data_init = False
+    _is_world_data_inited = False
 
     @classmethod
     def set_world_data(cls: type[MCPObject], new_height: int, new_min_y: int):
-        return MCPObjectSetter(cls, world_height=new_height, world_min_y=new_min_y, _is_world_data_init=True)
+        return MCPObjectSetter(cls, world_height=new_height, world_min_y=new_min_y, _is_world_data_inited=True)
 
 
 # noinspection DuplicatedCode
@@ -38,9 +39,10 @@ class MCPLightData(MCPObject, _WorldDataMixin):
     _unpack_high_tbl = bytes(i >> 4 for i in range(256))
 
     def __init__(self, sky_light: list[int] | bytes | bytearray, block_light: list[int] | int = 0):
-        if not self._is_world_data_init:
+        if not self._is_world_data_inited:
             raise RuntimeError("请先初始化世界数据, 再创建实例")
         self.section_count = (self.world_height >> 4) + 2
+        self.bitset_class = MCPBitSet.set_data(self.section_count)
         if isinstance(sky_light, list):
             if block_light == 0:
                 raise ValueError("block_light 不可为空")
@@ -59,10 +61,10 @@ class MCPLightData(MCPObject, _WorldDataMixin):
         offset = block_light
         offset += MCPBitSet.get_length(data, offset)
         offset += MCPBitSet.get_length(data, offset)
-        self.empty_sky_mask, l = MCPBitSet._obj_deserialize(data, offset, self.section_count)
+        self.empty_sky_mask, l = self.bitset_class.deserialize(data, offset)
         self.sky_data = [MCPBitSet([True] * self.section_count), data[offset:offset + l]]
         offset += l
-        self.empty_block_mask, l = MCPBitSet._obj_deserialize(data, offset, self.section_count)
+        self.empty_block_mask, l = self.bitset_class.deserialize(data, offset)
         self.block_data = [MCPBitSet([True] * self.section_count), data[offset:offset + l]]
         offset += l
         self.sky_array = MCPUnsignedByteArrayArray(data, offset)
@@ -152,7 +154,7 @@ class MCPLightData(MCPObject, _WorldDataMixin):
     # def _obj_deserialize(cls, data: bytearray, offset=0) -> tuple[tuple[list[int], list[int]], int]:
     @classmethod
     def _obj_deserialize(cls, data: bytearray, offset=0) -> tuple[Any, int]:
-        if not cls._is_world_data_init:
+        if not cls._is_world_data_inited:
             raise RuntimeError("请先初始化世界数据, 再反序列化")
         old_offset = offset
         offset += MCPBitSet.get_length(data, offset)
@@ -185,37 +187,44 @@ class MCPLightData(MCPObject, _WorldDataMixin):
 class MCPHeightMap(MCPObject, _WorldDataMixin):
     """MC数据类型 高度图"""
 
-    def __init__(self, heightmap: dict[str, list[int]] | TAGCompound):
+    def __init__(self, heightmap: dict[str, list[int]] | TAGCompound, is_packed: bool = False):
         """heightmap 期望的y坐标是已经减去世界最低坐标的偏移值"""
         # 高度图在高版本中不再是NBT了, 但在1.18.2中, 高度图仍然是NBT
-        if not self._is_world_data_init:
+        if not self._is_world_data_inited:
             raise RuntimeError("请先初始化世界数据, 再创建实例")
-        super().__init__(heightmap)
+
+        if isinstance(heightmap, TAGCompound):
+            super().__init__(heightmap.serialize())
+        else:
+            bpe = math.ceil(math.log2(self.world_height + 1))
+
+            def f(name, data):
+                name = encode_modified_utf8(name)
+                a = array.array('Q', data)
+                if sys.byteorder == 'little':
+                    a.byteswap()
+                return bytearray(b'\x0C') + len(name).to_bytes(2) + name + len(data).to_bytes(4) + a.tobytes()
+
+            if is_packed:
+                super().__init__(bytearray(b'\x0A\x00\x00') + b''.join(
+                    [MCPLongArray(heightmap[name]).serialize() for name in heightmap]) + b'\x00')
+            else:
+                super().__init__(bytearray(b'\x0A\x00\x00') + b''.join(
+                    [f(name, _pack(heightmap[name], bpe)) for name in heightmap]) + b'\x00')
 
     def _obj_serialize(self) -> bytearray:
-        if isinstance(self.data, TAGCompound):
-            return self.data.serialize()
-
-        bpe = math.ceil(math.log2(self.world_height + 1))
-
-        def f(name, data):
-            name = encode_modified_utf8(name)
-            a = array.array('Q', data)
-            if sys.byteorder == 'little':
-                a.byteswap()
-            return bytearray(b'\x0C') + len(name).to_bytes(2) + name + len(data).to_bytes(4) + a.tobytes()
-
-        return bytearray(b'\x0A\x00\x00') + b''.join([f(name, _pack(self.data[name], bpe)) for name in self.data]) + b'\x00'
+        return self.data
         # 0~1ms -> 290us -> 250us -> 230us -> 210us
 
     @classmethod
     def _obj_deserialize(cls, data: bytearray, offset=0) -> tuple[dict[str, list[int]], int]:
-        if not cls._is_world_data_init:
+        if not cls._is_world_data_inited:
             raise RuntimeError("请先初始化世界数据, 再反序列化")
         bits_per_entry = math.ceil(math.log2(cls.world_height + 1))
         result = MCPNBT._obj_deserialize(data, offset)
-        result2 = {result[0][2][0].name: _unpack(result[0][2][0].data, bits_per_entry, 256), result[0][2][1].name: _unpack(
-            result[0][2][1].data, bits_per_entry, 256)}
+        result2 = {}
+        for i in result[0][2]:
+            result2[i.name] = _unpack(i.data, bits_per_entry, 256)
         return result2, result[1]
 
 

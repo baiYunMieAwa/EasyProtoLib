@@ -1,5 +1,5 @@
 from easyprotolib.err import MCBlockNotFound
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from .gameobjects import MCBlock
@@ -10,8 +10,8 @@ class MCBlockEntitiesMap:
     __blocks: dict[int, type['MCBlock']] = {}
 
     @classmethod
-    def set(cls, block_entity_id: int, block: type['MCBlock']) -> None:
-        cls.__blocks[block_entity_id] = block
+    def set(cls, block: type['MCBlock']) -> None:
+        cls.__blocks[block.block_entity_id] = block
 
     @classmethod
     def get(cls, block_entity_id: int) -> type['MCBlock']:
@@ -52,15 +52,15 @@ class MCBlockMap:
 
 
 class MCPacketMap:
-    __packets: dict[tuple[int, int, int], type['MCPacket'] | None] = {}
+    __packets: dict[tuple[int, int, int], type['MCPacket']] = {}
 
     @classmethod
-    def set(cls, state: int, packet_id: int, direction: int, packet: type['MCPacket']) -> None:
-        cls.__packets[(state, packet_id, direction)] = packet
+    def set(cls, packet: type['MCPacket']) -> None:
+        cls.__packets[(packet.state, packet.packet_id, packet.direction)] = packet
 
     @classmethod
     def get(cls, state: int, packet_id: int, direction: int) -> type['MCPacket']:
-        return cls.__packets[(state, packet_id, direction)]
+        return cls.__packets.get((state, packet_id, direction), None)
 
 
 class MCConnectMap:
@@ -76,4 +76,5 @@ __all__ = [
     "MCBlockEntitiesMap",
     "MCBlockMap",
     "MCPacketMap",
+    "MCConnectMap",
 ]

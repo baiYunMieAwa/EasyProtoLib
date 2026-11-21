@@ -1,5 +1,5 @@
-from .basic_datatypes import MCPObject, MCPVarInt, MCPUnsignedByte, MCPInt, MCPLong
-from .array_datatypes import MCPLongArray, MCPVarIntArray
+from .basic_datatypes import MCPObject, MCPVarInt, MCPUnsignedByte, MCPInt, MCPLong, MCPObjectSetter
+from .array_datatypes import MCPLongArray, MCPVarIntArray, MCPUnsignedLongArray
 
 import math
 import array
@@ -53,8 +53,11 @@ def _unpack(l: list[int], bpe: int, length: int) -> list[int]:
     return [(l[i // entries_per_long] >> (i % entries_per_long) * bpe) & mask for i in range(length)]
 
 
-class MCPBitSet(MCPLongArray):
+class MCPBitSet(MCPUnsignedLongArray):
     """MC数据类型 位图"""
+
+    bit_count = -1
+    _is_inited = False
 
     def __init__(self, data: list[bool] | tuple[bool]):
         n = len(data)
@@ -74,22 +77,26 @@ class MCPBitSet(MCPLongArray):
         super().__init__(result)
 
     @classmethod
-    def _obj_deserialize(cls, data: bytearray, offset=0, bit_count=-1) -> tuple[list[bool], int]:
+    def _obj_deserialize(cls, data: bytearray, offset=0) -> tuple[list[bool], int]:
         old_offset = offset
-        length, l = MCPVarInt._obj_deserialize(data)
+        length, l = MCPVarInt._obj_deserialize(data, offset)
         offset += l
         longs = []
         for i in range(length):
             longs.append(MCPLong._obj_deserialize(data, offset)[0])
             offset += 8
-        bits = [False] * bit_count
-        for i in range(bit_count):
+        bits = [False] * cls.bit_count
+        for i in range(cls.bit_count):
             long_idx = i >> 6
             bit_offset = i & 0x3f
             if long_idx < len(longs):
                 bit = (longs[long_idx] >> bit_offset) & 1
                 bits[i] = bit == 1
         return bits, offset - old_offset
+
+    @classmethod
+    def set_data(cls, bit_count: int) -> 'MCPBitSet':
+        return MCPObjectSetter(cls, bit_count=bit_count, _is_inited=True)
 
 
 class MCPPaletteContainer(MCPObject):
@@ -103,7 +110,7 @@ class MCPPaletteContainer(MCPObject):
 
     enable_cache =  False
 
-    def __init__(self, data: list[int] | bytes | bytearray):
+    def __init__(self, data: list[int] | bytes | bytearray | dict):
         if isinstance(data, bytearray):
             super().__init__(data)
             return

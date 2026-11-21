@@ -2,14 +2,16 @@ import array
 import zlib
 from pathlib import Path
 from sys import byteorder
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
 
 from mutf8 import decode_modified_utf8
 
-from ..datatypes import MCPUnsignedShort, TAGInt, TAGString, TAGLong, MCPInt, MCPByte, TAGCompound, \
-    MCPHeightMap
-from ..datatypes.nbt import MCPNBT, TAGEnd, NBT_tag_id
+from ..datatypes.nbt import MCPNBT, TAGInt, TAGString, TAGLong, TAGCompound, TAGList, TAGEnd, NBT_tag_id
 from ..err import MCUnknownCompressionAlgorithm
+
+
+if TYPE_CHECKING:
+    from .world import MCWorld
 
 
 def _f(_):
@@ -22,7 +24,7 @@ class MCRegion:
     compressors[2] = (zlib.compress, zlib.decompress)
     compressors[3] = (lambda x: x, lambda x: x)
 
-    def __init__(self, file_path, x: int = None, z: int = None, init_now: bool = True):
+    def __init__(self, file_path, world: 'MCWorld', x: int = None, z: int = None):
         self.file_path = Path(file_path)
         if not self.file_path.exists():
             raise FileNotFoundError("未找到文件")
@@ -34,24 +36,87 @@ class MCRegion:
         if self.size & 4095:
             raise ValueError("区域文件无效: 文件长度未与扇区大小(4KiB)对齐")
         self.x, self.z = x, z
-        self.chunks = []
-        if init_now:
-            self.load()
-
-    def load(self):
+        self.world = world
         with open(self.file_path, "rb") as file:
-            head = array.array("I", file.read(4096))
+            self.head = array.array("I", file.read(4096))
             if byteorder != "big":
-                head.byteswap()
+                self.head.byteswap()
             file.seek(8192)             # 跳过时间戳部分
-            data = file.read()
-        self.chunks = [self.read_chunk(head, data, i) for i in range(1024)]
-        print(self.chunks)
+            self.data = file.read()
+        self.chunks: list[None | dict] = [None] * 1024
+        self.unknown_chunks = set([i for i in range(1024) if self.head[i] == 0])
+        self.loaded_chunk_number = 0
+        self.created_chunk_number = 1024 - len(self.unknown_chunks)
 
-    def read_chunk(self, head, data, index: int):
+    def __getitem__(self, item):
+        if not isinstance(item, int):
+            raise TypeError("索引应为整数")
+        if item > 1023 or item < -1024:
+            raise IndexError(f"索引越界, 预期[-1024, 1023], 实际{item}")
+        if item < 0:
+            item += 1024
+        if item in self.unknown_chunks:
+            return None
+        chunk = self.chunks[item]
+        if chunk is None:
+            chunk = self._read_chunk(self.head, self.data, item)
+            self.chunks[item] = chunk
+            self.loaded_chunk_number += 1
+            if self.loaded_chunk_number == self.created_chunk_number:
+                self.data = self.head = bytearray()
+            return chunk
+        return chunk
+
+    def __len__(self):
+        return 1024
+
+    def __iter__(self):
+        for item in range(1024):
+            if item in self.unknown_chunks:
+                yield None
+                continue
+            chunk = self.chunks[item]
+            if chunk is None:
+                chunk = self._read_chunk(self.head, self.data, item)
+                self.chunks[item] = chunk
+                yield chunk
+            else:
+                yield chunk
+
+    def _read_chunk(self, head, data, index: int):
+        """
+        区块数据(dict):
+            Status(str): 区块生成状态, full 代表已完全生成
+            xPos(int):   区块X坐标
+            zPos(int):   区块Z坐标
+            isLightOn(bool):    能否信任区块文件中的光照数据
+            DataVersion(int):   数据版本号
+            LastUpdate(int):    最后一次被保存时的游戏时间(tick)
+            Heightmaps(MCPHeightMap): 区块高度图
+            sections(list): 子区块列表
+                项(dict):    单个子区块
+                    block_states(dict): 方块调色板
+                        data(list):     数据 - 当palette仅有单个元素时为 None
+                            项(int):     无符号长整型
+                        palette(list):  调色板
+                            项(dict):    单个调色板项
+                                Name(str):          方块的命名空间ID
+                                Properties(dict):   方块状态 - 仅在方块存在不同状态时可能存在
+                    biomes(dict):       生物群系调色板
+                        data(list):     数据 - 当palette仅有单个元素时为 None
+                            项(int):     无符号长整型
+                        palette(list):  调色板
+                            项(str):    生物群系的命名空间ID
+                    SkyLight(bytes):    天空光照数据 - 仅在存在不为0的数据时存在
+                    BlockLight(bytes):  方块光照数据 - 仅在存在不为0的数据时存在
+                    Y(int):     该子区块的最低y坐标除以16后的值
+
+        Returns:
+            区块数据 | None
+        """
         if head[index] == 0:
             return None
-        offset = ((head[index] & 0xffffff) - 2) << 12
+        offset = ((head[index] >> 8) - 2) << 12
         length = int.from_bytes(data[offset:offset+4], byteorder="big") - 1
         offset += 4
         compression = data[offset]
@@ -67,14 +132,14 @@ class MCRegion:
         # noinspection PyNoneFunctionAssignment
         result = self.compressors[compression & 127][1](result)
         if result is None:
-            raise MCUnknownCompressionAlgorithm("未知的压缩算法")
-        return self.get_chunk_data(result)
+            raise MCUnknownCompressionAlgorithm(f"未知的压缩算法: {compression & 127}")
+        return self._get_chunk_data(result)[0]
 
-    def get_chunk_data(self, data):
-        result, offset = self.get_tag_compound_data(data, 3)
+    def _get_chunk_data(self, data):
+        result, offset = self._get_tag_compound_data(data, 3)
 
         def set_type(name: str, ptype: type[MCPNBT]):
-            result[name] = ptype._nbt_deserialize(result[name])
+            result[name] = ptype._nbt_deserialize(result[name])[0]
 
         set_type("xPos", TAGInt)
         set_type("zPos", TAGInt)
@@ -82,30 +147,72 @@ class MCRegion:
         set_type("DataVersion", TAGInt)
         set_type("Status", TAGString)
         set_type("LastUpdate", TAGLong)
-        result["sections"] = self.get_sections_data(result["sections"])
-        result["Heightmaps"] = MCPHeightMap(TAGCompound("", TAGCompound.deserialize(result["Heightmaps"])[0][2]))
+        result["isLightOn"] = bool(int.from_bytes(result.get("isLightOn", b'\x00')[0:1], signed=True))
+        result["sections"] = self._get_sections_data(result["sections"])
+        result["Heightmaps"] = self.world.get_cls_heightmap()({i.name: i.data for i in TAGCompound._nbt_deserialize(result["Heightmaps"])[0]}, is_packed=True)
         return result, offset + 3
 
-    def get_sections_data(self, data):
+    def _get_sections_data(self, data):
         offset = 1
-        num, l = MCPInt._obj_deserialize(data, offset)
-        offset += l
+        num = int.from_bytes(data[offset:offset + 4], byteorder='big', signed=True)
+        offset += 4
         result = []
         for i in range(num):
-            t = self.get_section_data(data, offset)
+            t = self._get_section_data(data, offset)
+            result.append(t[0])
+            offset += t[1]
+        return result
+
+    def _get_section_data(self, data: bytearray | bytes, offset: int):
+        result, length = self._get_tag_compound_data(data, offset)
+        result["Y"] = int.from_bytes(result["Y"][0:1], signed=True)
+        result["block_states"] = self._get_palette_data(result["block_states"])
+        j = 0
+        for i in result["block_states"]["palette"]:
+            result["block_states"]["palette"][j]["Name"] = decode_modified_utf8(i["Name"][2:])
+            if "Properties" in i:
+                result["block_states"]["palette"][j]["Properties"] = self._get_prop_data(i["Properties"])
+            j += 1
+        result["biomes"] = self._get_palette_data(result["biomes"])
+        return result, length
+
+    def _get_palette_data(self, data) -> dict:
+        result, length = self._get_tag_compound_data(data)
+        result["palette"] = self._get_tag_list_data(result["palette"])[0]
+        data = result.get("data", None)
+        if data is None:
+            result["data"] = None
+            return result
+        length2 = int.from_bytes(data[0:4], byteorder='big', signed=True)
+        result["data"] = [int.from_bytes(data[4 + (i << 3):12 + (i << 3)], byteorder='big', signed=False) for i in range(length2)]
+        return result
+
+    def _get_prop_data(self, data):
+        result = self._get_tag_compound_data(data)[0]
+        return {i: decode_modified_utf8(result[i][2:]) for i in result}
+
+    @classmethod
+    def _get_tag_list_data(cls, data):
+        id, offset = data[0], 1
+        tag = NBT_tag_id[id]
+        num = int.from_bytes(data[offset:offset + 4], byteorder='big', signed=True)
+        offset += 4
+        result = []
+        for i in range(num):
+            if tag == TAGList:
+                t = cls._get_tag_list_data(data[offset:])
+            elif tag == TAGCompound:
+                t = cls._get_tag_compound_data(data, offset)
+            else:
+                t = tag._nbt_deserialize(data[offset:])
             result.append(t[0])
             offset += t[1]
         return result, offset
 
-    def get_section_data(self, data: bytearray | bytes, offset: int):
-        result, length = self.get_tag_compound_data(data, offset)
-        result["Y"] = MCPByte.deserialize(result["Y"])
-        result["block_states"] = self.get_tag_compound_data(result["block_states"])[0]
-        result["biomes"] = self.get_tag_compound_data(result["biomes"])[0]
-        return result, length
-
     @staticmethod
-    def get_tag_compound_data(data: bytearray | bytes, offset: int = 0):
+    def _get_tag_compound_data(data: bytearray | bytes, offset: int = 0) -> tuple[dict | None, int]:
+        if data is None:
+            return None, 0
         old_offset = offset
         result = {}
         while True:
@@ -116,8 +223,8 @@ class MCRegion:
                 break
 
             # 获取 name
-            name_length, l = MCPUnsignedShort.deserialize(data, offset)
-            offset += l
+            name_length = int.from_bytes(data[offset:offset + 2], byteorder='big', signed=False)
+            offset += 2
             name = decode_modified_utf8(data[offset:offset + name_length])
             offset += name_length
 

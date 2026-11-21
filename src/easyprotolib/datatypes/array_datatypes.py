@@ -1,4 +1,5 @@
-from .basic_datatypes import MCPObject, MCPVarInt, MCPLong, MCPUnsignedByte, MCPByte, MCPAngle, MCPIdentifier
+from .basic_datatypes import MCPObject, MCPVarInt, MCPLong, MCPUnsignedByte, MCPByte, MCPAngle, MCPIdentifier, \
+    MCPUnsignedLong
 from typing import Any
 import sys
 import array
@@ -29,8 +30,8 @@ class MCPObjectArray(MCPObject):
             self.data_length = None
         self.start = self.head_length + offset
         self.offset = offset
-        self.items = self._get_items()
         self.fast_rw = fast_rw
+        self.items = self._get_items()
 
     def _get_items(self):
         if self.MCPObjectType.length > 0:
@@ -154,11 +155,28 @@ class MCPLongArray(MCPObjectArray):
         return MCPVarInt.fast_serialize(len(data)) + memoryview(arr)
 
 
+class MCPUnsignedLongArray(MCPObjectArray):
+    MCPObjectType = MCPUnsignedLong
+
+    @classmethod
+    def fast_serialize(cls, data: list[int | MCPLong]) -> bytearray:
+        if len(data) == 0:
+            return bytearray(1)
+        if isinstance(data[0], MCPLong):
+            data = [i.data for i in data]
+        arr = array.array('Q', data)
+        if sys.byteorder != "big":
+            arr.byteswap()
+        return MCPVarInt.fast_serialize(len(data)) + memoryview(arr)
+
+
 class MCPUnsignedByteArray(MCPObjectArray):
     MCPObjectType = MCPUnsignedByte
 
     @classmethod
     def fast_serialize(cls, data: list[int | MCPUnsignedByte]) -> bytearray:
+        if len(data) == 0:
+            return bytearray(1)
         length = MCPVarInt.fast_serialize(len(data))
         if isinstance(data[0], MCPObject):
             # noinspection PyTypeChecker
@@ -202,7 +220,7 @@ class MCPByteArray(MCPObjectArray):
             return length + bytes([i & 0xFF for i in data])
 
 
-class MCPAngleArray(MCPByteArray):
+class MCPAngleArray(MCPObjectArray):
     MCPObjectType = MCPAngle
 
 
@@ -217,6 +235,7 @@ __all__ = [
     "MCPUnsignedByteArrayArray",
     "MCPByteArray",
     "MCPLongArray",
+    "MCPUnsignedLongArray",
     "MCPAngleArray",
     "MCPIdentifierArray",
 ]

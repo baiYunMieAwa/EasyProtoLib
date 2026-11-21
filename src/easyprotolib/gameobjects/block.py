@@ -94,7 +94,7 @@ class MCBlock:
             MCBlockMap.set(cls)
             if cls.is_block_entity:
                 if cls.block_entity_id >= 0:
-                    MCBlockEntitiesMap.set(cls.block_entity_id, cls)
+                    MCBlockEntitiesMap.set(cls)
                 else:
                     raise ValueError("未设定合法的 `block_entity_id` 值")
             return
