@@ -1,9 +1,10 @@
+import time
 from typing import Any, TYPE_CHECKING
 import math
 import array
 import sys
 
-from . import MCPLongArray
+from . import MCPLongArray, PALETTE_INDIRECT_MODE, PALETTE_SINGLE_VALUED_MODE
 from .array_datatypes import MCPUnsignedByteArrayArray, MCPObjectArray, MCPUnsignedByte
 from .basic_datatypes import MCPObjectSetter, MCPShort, MCPObject, MCPVarInt
 from .advanced_datatypes import MCPBitSet, _pack, _unpack, MCPPaletteContainer
@@ -38,7 +39,10 @@ class MCPLightData(MCPObject, _WorldDataMixin):
     _unpack_low_tbl = bytes(range(16)) * 16
     _unpack_high_tbl = bytes(i >> 4 for i in range(256))
 
+    enable_cache = False
+
     def __init__(self, sky_light: list[int] | bytes | bytearray, block_light: list[int] | int = 0):
+        # [存在天空光照掩码][存在方块光照掩码][空天空光照掩码][空方块光照掩码][天空光照数据][方块光照数据]
         if not self._is_world_data_inited:
             raise RuntimeError("请先初始化世界数据, 再创建实例")
         self.section_count = (self.world_height >> 4) + 2
@@ -244,19 +248,30 @@ class MCPBiomePaletteContainer(MCPPaletteContainer):
 
 class MCPChunkSection(MCPObject):
     """MC数据类型 子区块"""
+    enable_cache = False
 
     def __init__(self, blocks: list[int] | tuple[bytes | bytearray, bytes | bytearray], biomes: list[int] = None, air_count: int = None):
         super().__init__(self)
         if isinstance(blocks[0], (bytes, bytearray)):
             self.blocks = MCPBlockPaletteContainer(blocks[0])
             self.biomes = MCPBiomePaletteContainer(blocks[1])
-            self.air_count = MCBlockMap.get_air_count(list(self.blocks))
+            if self.blocks.get_mode() in (PALETTE_INDIRECT_MODE, PALETTE_SINGLE_VALUED_MODE):
+                palette = [MCBlockMap.is_air(i) for i in self.blocks.get_palette()]
+                if all(palette):
+                    self.air_count = 4096
+                elif not any(palette):
+                    self.air_count = 0
+                else:
+                    self.air_count = None
         else:
             self.blocks = MCPBlockPaletteContainer(blocks)
             self.biomes = MCPBiomePaletteContainer(biomes)
             self.air_count = air_count
 
     def _obj_serialize(self) -> bytearray:
+        t = time.perf_counter()
+        if self.air_count is None:
+            self.air_count = MCBlockMap.get_air_count(list(self.blocks))
         result = bytearray(MCPShort.fast_serialize(4096 - self.air_count))       # 1~2ms -> 0~1ms -> 7~8μs -> 3~5μs
         result += self.blocks           # 5~6ms -> 4~5ms -> 1.6~2.0ms
         result += self.biomes           # 0ms -> 100~120μs -> 20~24μs
@@ -274,22 +289,22 @@ class MCPChunkSection(MCPObject):
         return (block_count, block_palette, biome_palette), offset - old_offset
 
     def is_empty(self):
+        if self.air_count is None:
+            return False
+            # self.air_count = MCBlockMap.get_air_count(list(self.blocks))
         return self.air_count == 4096
 
 
 class MCPChunkData(MCPObject):
     """MC数据类型 区块数据"""
-
     enable_cache = False
 
-    def __init__(self, chunk):
-        super().__init__(chunk.chunk_sections)
+    def __init__(self, sections: list[MCPChunkSection]):
+        super().__init__(sections)
+
 
     def _obj_serialize(self) -> bytearray:
-        chunk_sections = self.data
-        result = bytearray(b'')
-        for i in chunk_sections:
-            result.extend(i.serialize())             # 300~360ms -> 140~180ms -> 2ms
+        result = bytearray().join([i.serialize() for i in self.data])       # 300~360ms -> 140~180ms -> 2ms
         return MCPVarInt(len(result)) + result
 
     @staticmethod
@@ -300,16 +315,19 @@ class MCPChunkData(MCPObject):
         offset += l
         result = []
         while (offset - old_offset) < length:
-            pcs, l = MCPChunkSection.deserialize(data, offset)
-            result.append(pcs)
+            section, l = MCPChunkSection.deserialize(data, offset)
+            result.append(section)
             offset += l
         return result, offset - old_offset
 
     def __getitem__(self, item):
         return self.data[item]
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: int, value: MCPChunkSection):
         self.data[key] = value
+
+    def __iter__(self):
+        return iter(self.data)
 
     def __len__(self):
         return self.data.__len__()

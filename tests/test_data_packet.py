@@ -98,7 +98,7 @@ def test_MCCChunkDataAndUpdateLight_pack():
     light.init_data()
     light.serialize()
     chunk = MCChunk(0, 0, blocks, biomes, heightmap=heightmap, light_data=light)
-    chunk_data = MCPChunkData(chunk)
+    chunk_data = MCPChunkData(chunk.sections)
     chunk_data.serialize()
     packet = MCCChunkDataAndUpdateLight(x=0, z=0, Heightmap=heightmap, data=chunk_data,
                                            LightData=light)

@@ -173,6 +173,18 @@ class MCPUnsignedLongArray(MCPObjectArray):
 class MCPUnsignedByteArray(MCPObjectArray):
     MCPObjectType = MCPUnsignedByte
 
+    def serialize(self) -> bytearray | bytes:
+        if self.data_length is None:
+            return self.data
+        return self.data[self.offset:self.offset + self.data_length]
+
+    @classmethod
+    def get_length(cls, data: bytearray | bytes | None = None, offset: int = 0) -> int:
+        if data is None:
+            raise ValueError(f"{cls.__name__} 类型的数据的长度必须根据具体数据确定")
+        length, l = MCPVarInt._obj_deserialize(data, offset)
+        return l + length
+
     @classmethod
     def fast_serialize(cls, data: list[int | MCPUnsignedByte]) -> bytearray:
         if len(data) == 0:
@@ -201,6 +213,9 @@ class MCPUnsignedByteArray(MCPObjectArray):
         for _ in range(self.list_length):
             yield self.data[offset]
             offset += 1
+
+    def __len__(self):
+        return self.list_length
 
 
 class MCPUnsignedByteArrayArray(MCPObjectArray):

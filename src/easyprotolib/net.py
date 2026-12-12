@@ -85,8 +85,10 @@ class MCNetConnect:
             value = packet_data.get(field_name, None)
             if value is None:
                 value = field_default
-            elif value is None:
-                raise ValueError("字段不完整")
+                if value is None:
+                    raise ValueError("字段不完整")
+                elif (not isinstance(value, MCPObject)) and isinstance(value, Callable):
+                    value = value(self)
             elif not isinstance(value, (field_type, MCPVoid)):
                 if isinstance(value, MCPObject):
                     raise TypeError(f"字段 {field_name} 类型有误: 预期 {field_type.__name__}, 实际 {value.__class__.__name__}")
@@ -100,9 +102,6 @@ class MCNetConnect:
         if self.compression_threshold < 0:
             result[:0] = MCPVarInt.fast_serialize(len(result) + len(packet_id)) + packet_id
             return result
-
-        if not self._debug:
-            raise RuntimeError("TODO")      # TODO
 
         result[:0] = packet_id
 
@@ -170,14 +169,11 @@ class MCNetConnect:
 
         if self.compression_threshold >= 0:
             result = self._decompress_unpack(data)
-            if result is None:
-                return None
-            pid, length, body = result
         else:
             result = self._normal_unpack(data)
-            if result is None:
-                return None
-            pid, length, body = result
+        if result is None:
+            return None
+        pid, length, body = result
 
         packet = MCPacketMap.get(self.state, pid, self.direction)
         if packet is None:

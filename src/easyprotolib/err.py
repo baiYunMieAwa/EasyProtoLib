@@ -7,6 +7,9 @@ class MCPIDNotFound(MinecraftException):
 class MCBlockNotFound(MinecraftException):
     pass
 
+class MCBiomeNotFound(MinecraftException):
+    pass
+
 class MCPacketNotFound(MCPIDNotFound):
     pass
 

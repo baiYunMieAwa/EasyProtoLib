@@ -18,7 +18,7 @@ class MCPacket:
         state: 数据包所处状态, 建议提供类继承指定. 类属性
         direction: 数据包绑定方向, 建议提供类继承指定. 类属性
     """
-    fields: list[tuple[str, type[MCPObject], MCPObject | None]] = []
+    fields: list[tuple[str, type[MCPObject], MCPObject | Callable | None]] = []
     packet_id: int = -1
     state: int = -1
     direction: int = -1
@@ -394,7 +394,7 @@ class MCSRequestStatus(MCSStatePacket):
 
 
 class MCSPingStatus(MCSStatePacket):
-    fields = [("Time", MCPLong, MCPLong(int(time.time())))]
+    fields = [("Time", MCPLong, lambda _: MCPLong(int(time.time())))]
     packet_id = 0x01
 
 

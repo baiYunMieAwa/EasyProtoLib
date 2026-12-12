@@ -1,6 +1,7 @@
 from ..err import MCPIDNotFound
 from ..datatypes.nbt import TAGCompound
 from ..map import MCBlockEntitiesMap, MCBlockMap
+from .mcid import MCID
 
 HAS_DIRECTION = 0x01
 CAN_CONTAIN_WATER = 0x02
@@ -10,9 +11,8 @@ IS_LIQUID = 0x10
 
 
 class MCBlock:
-    namespace: str                  = "minecraft"
-    mcid: str                       = ""
-    block_type: int                 = 0     # 位掩码
+    mcid: MCID                      = MCID("")
+    block_type: int                 = 0         # 位掩码
     protocol_data: list[dict]       = []
     protocol_id: int                = -1
     is_block_entity: bool           = False
@@ -60,21 +60,25 @@ class MCBlock:
 
     @classmethod
     def get_identifier(cls):
-        return f"{cls.namespace}:{cls.mcid}"
+        return str(cls.mcid)
 
     def get_protocol_id(self):
-        if self.protocol_id != -1:
-            return self.protocol_id
+        return self.get_protocol_id_cls(self.state)
+
+    @classmethod
+    def get_protocol_id_cls(cls, state):
+        if cls.protocol_id != -1:
+            return cls.protocol_id
         default = -1
-        for i in self.protocol_data:
-            if "properties" in i and i["properties"] == self.state:
-                self.protocol_id = i["id"]
+        for i in cls.protocol_data:
+            if "properties" in i and i["properties"] == state:
+                cls.protocol_id = i["id"]
                 return i["id"]
             elif "default" in i and i["default"]:
                 default = i["id"]
         if default == -1:
-            raise MCPIDNotFound(f"block: {self.get_identifier()}, state: {self.state}")
-        self.protocol_id = default
+            raise MCPIDNotFound(f"block: {cls.get_identifier()}, state: {state}")
+        cls.protocol_id = default
         return default
 
     @classmethod

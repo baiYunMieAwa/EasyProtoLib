@@ -1,20 +1,21 @@
-from easyprotolib.err import MCBlockNotFound
-from typing import TYPE_CHECKING, Callable
+from easyprotolib.err import MCBlockNotFound, MCBiomeNotFound
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .gameobjects import MCBlock
+    from .gameobjects import MCBlock, MCID, MCBiome
     from .data_packet import MCPacket
 
 
 class MCBlockEntitiesMap:
     __blocks: dict[int, type['MCBlock']] = {}
 
+
     @classmethod
     def set(cls, block: type['MCBlock']) -> None:
         cls.__blocks[block.block_entity_id] = block
 
     @classmethod
-    def get(cls, block_entity_id: int) -> type['MCBlock']:
+    def get(cls, block_entity_id: int | str) -> type['MCBlock']:
         return cls.__blocks[block_entity_id]
 
 
@@ -36,11 +37,11 @@ class MCBlockMap:
         raise MCBlockNotFound()
 
     @classmethod
-    def get_by_mcid(cls, mcid: str) -> type['MCBlock']:
+    def get_by_mcid(cls, mcid: 'str | MCID') -> type['MCBlock']:
         for block in cls.__blocks:
             if mcid == block.mcid:
                 return block
-        raise MCBlockNotFound()
+        raise MCBlockNotFound(f"未找到方块 {mcid}")
 
     @classmethod
     def is_air(cls, protocol_id: int) -> bool:
@@ -49,6 +50,29 @@ class MCBlockMap:
     @classmethod
     def get_air_count(cls, protocol_id_list: list[int]) -> int:
         return sum(map(cls.__air.__contains__, protocol_id_list))
+
+
+class MCBiomeMap:
+    __biomes: list[type['MCBiome']] = []
+    __biomes_pid: dict[int, type['MCBiome']] = {}
+
+    @classmethod
+    def set(cls, biome: type['MCBiome']) -> None:
+        cls.__biomes.append(biome)
+        cls.__biomes_pid[biome.protocol_id] = biome
+
+    @classmethod
+    def get_by_pid(cls, protocol_id: int) -> type['MCBiome']:
+        if protocol_id in cls.__biomes_pid:
+            return cls.__biomes_pid[protocol_id]
+        raise MCBiomeNotFound()
+
+    @classmethod
+    def get_by_mcid(cls, mcid: 'str | MCID') -> type['MCBiome']:
+        for biome in cls.__biomes:
+            if mcid == biome.mcid:
+                return biome
+        raise MCBiomeNotFound(f"未找到生物群系 {mcid}")
 
 
 class MCPacketMap:
@@ -75,6 +99,7 @@ class MCConnectMap:
 __all__ = [
     "MCBlockEntitiesMap",
     "MCBlockMap",
+    "MCBiomeMap",
     "MCPacketMap",
     "MCConnectMap",
 ]

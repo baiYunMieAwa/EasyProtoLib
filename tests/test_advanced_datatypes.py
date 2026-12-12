@@ -127,7 +127,7 @@ def test_MCChunkData():
     light.init_data()
 
     chunk = MCChunk(0, 0, blocks, biomes, heightmap=heightmap, light_data=light)
-    chunk_data = MCPChunkData(chunk)
+    chunk_data = MCPChunkData(chunk.sections)
     result = chunk_data.serialize()
     actual, length = MCPChunkData.deserialize(result)
 

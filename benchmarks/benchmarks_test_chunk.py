@@ -10,12 +10,12 @@ gc.disable()
 
 
 class Bedrock(MCBlock):
-    mcid = "bedrock"
+    mcid = MCID("bedrock")
     block_type = IS_FULL_BLOCK
     protocol_id = 33
 
 class GrassBlock(MCBlock):
-    mcid = "grass_block"
+    mcid = MCID("grass_block")
     block_type = IS_FULL_BLOCK
     protocol_data = [
       {
@@ -34,17 +34,17 @@ class GrassBlock(MCBlock):
     ]
 
 class Dirt(MCBlock):
-    mcid = "dirt"
+    mcid = MCID("dirt")
     block_type = IS_FULL_BLOCK
     protocol_id = 10
 
 class Air(MCBlock):
-    mcid = "air"
+    mcid = MCID("air")
     block_type = IS_AIR
     protocol_id = 0
 
 class Plains(MCBiome):
-    mcid = "plains"
+    mcid = MCID("plains")
     protocol_id = 1
 
 
@@ -103,7 +103,7 @@ with Timing("区块数据包序列化") as timing:
     data_h = heightmap.serialize()
     timing.add_part("MCPHeightMap 序列化")
 
-    chunk_data = MCPChunkData(chunk)
+    chunk_data = MCPChunkData(chunk.sections)
     data_c = chunk_data.serialize()
     timing.add_part("MCPChunkData 序列化")
     print(f"MCPChunkData 长度: {len(data_c)} Bytes")

@@ -6,12 +6,12 @@ from typing import Callable, TYPE_CHECKING
 
 from mutf8 import decode_modified_utf8
 
+from . import MCChunk
 from ..datatypes.nbt import MCPNBT, TAGInt, TAGString, TAGLong, TAGCompound, TAGList, TAGEnd, NBT_tag_id
 from ..err import MCUnknownCompressionAlgorithm
 
-
 if TYPE_CHECKING:
-    from .world import MCWorld
+    from .dimension import MCDimension
 
 
 def _f(_):
@@ -24,7 +24,7 @@ class MCRegion:
     compressors[2] = (zlib.compress, zlib.decompress)
     compressors[3] = (lambda x: x, lambda x: x)
 
-    def __init__(self, file_path, world: 'MCWorld', x: int = None, z: int = None):
+    def __init__(self, file_path, dimension: 'MCDimension', x: int = None, z: int = None):
         self.file_path = Path(file_path)
         if not self.file_path.exists():
             raise FileNotFoundError("未找到文件")
@@ -36,14 +36,14 @@ class MCRegion:
         if self.size & 4095:
             raise ValueError("区域文件无效: 文件长度未与扇区大小(4KiB)对齐")
         self.x, self.z = x, z
-        self.world = world
+        self.dimension = dimension
         with open(self.file_path, "rb") as file:
             self.head = array.array("I", file.read(4096))
             if byteorder != "big":
                 self.head.byteswap()
             file.seek(8192)             # 跳过时间戳部分
             self.data = file.read()
-        self.chunks: list[None | dict] = [None] * 1024
+        self.chunks: list[None | MCChunk] = [None] * 1024
         self.unknown_chunks = set([i for i in range(1024) if self.head[i] == 0])
         self.loaded_chunk_number = 0
         self.created_chunk_number = 1024 - len(self.unknown_chunks)
@@ -59,7 +59,7 @@ class MCRegion:
             return None
         chunk = self.chunks[item]
         if chunk is None:
-            chunk = self._read_chunk(self.head, self.data, item)
+            chunk = MCChunk.from_dict(self._read_chunk(self.head, self.data, item), self.dimension)
             self.chunks[item] = chunk
             self.loaded_chunk_number += 1
             if self.loaded_chunk_number == self.created_chunk_number:
@@ -77,7 +77,8 @@ class MCRegion:
                 continue
             chunk = self.chunks[item]
             if chunk is None:
-                chunk = self._read_chunk(self.head, self.data, item)
+                data = self._read_chunk(self.head, self.data, item)
+                chunk = MCChunk.from_dict(data, self.dimension)
                 self.chunks[item] = chunk
                 yield chunk
             else:
@@ -107,8 +108,8 @@ class MCRegion:
                             项(int):     无符号长整型
                         palette(list):  调色板
                             项(str):    生物群系的命名空间ID
-                    SkyLight(bytes):    天空光照数据 - 仅在存在不为0的数据时存在
-                    BlockLight(bytes):  方块光照数据 - 仅在存在不为0的数据时存在
+                    SkyLight(bytes):    天空光照数据(去除头部4字节) - 仅在存在不为0的数据时存在
+                    BlockLight(bytes):  方块光照数据(去除头部4字节) - 仅在存在不为0的数据时存在
                     Y(int):     该子区块的最低y坐标除以16后的值
 
         Returns:
@@ -149,7 +150,7 @@ class MCRegion:
         set_type("LastUpdate", TAGLong)
         result["isLightOn"] = bool(int.from_bytes(result.get("isLightOn", b'\x00')[0:1], signed=True))
         result["sections"] = self._get_sections_data(result["sections"])
-        result["Heightmaps"] = self.world.get_cls_heightmap()({i.name: i.data for i in TAGCompound._nbt_deserialize(result["Heightmaps"])[0]}, is_packed=True)
+        result["Heightmaps"] = self.dimension.get_cls_heightmap()({i.name: i.data for i in TAGCompound._nbt_deserialize(result["Heightmaps"])[0]}, is_packed=True)
         return result, offset + 3
 
     def _get_sections_data(self, data):
@@ -174,17 +175,17 @@ class MCRegion:
                 result["block_states"]["palette"][j]["Properties"] = self._get_prop_data(i["Properties"])
             j += 1
         result["biomes"] = self._get_palette_data(result["biomes"])
+        if "SkyLight" in result:
+            result["SkyLight"] = result["SkyLight"][4:]
+        if "BlockLight" in result:
+            result["BlockLight"] = result["BlockLight"][4:]
         return result, length
 
     def _get_palette_data(self, data) -> dict:
         result, length = self._get_tag_compound_data(data)
         result["palette"] = self._get_tag_list_data(result["palette"])[0]
-        data = result.get("data", None)
-        if data is None:
+        if "data" not in result:
             result["data"] = None
-            return result
-        length2 = int.from_bytes(data[0:4], byteorder='big', signed=True)
-        result["data"] = [int.from_bytes(data[4 + (i << 3):12 + (i << 3)], byteorder='big', signed=False) for i in range(length2)]
         return result
 
     def _get_prop_data(self, data):

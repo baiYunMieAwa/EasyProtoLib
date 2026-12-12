@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, TypeVar
 import struct
 import json
 import math
@@ -844,15 +844,17 @@ class MCPStruct(MCPObject):
         return result, offset - old_offset
 
 
+T = TypeVar("T", bound=MCPObject)
+
 # noinspection PyTypeChecker
-def MCPObjectSetter(mc_object: type[MCPObject], new_name: str= "", **kwargs):
+def MCPObjectSetter(mc_object: type[T], new_name: str= "", **kwargs) -> type[T]:
     if new_name == "":
         new_name = f"__McObjectSetter_{uuid.uuid4().int}_{mc_object.__name__}"
     kwargs["__MCObjectSetter__"] = True
     return type(new_name, (mc_object, ), kwargs)
 
 
-def MCPObjectDuplicator(mc_object: type[MCPObject], obj: MCPObject) -> MCPObject:
+def MCPObjectDuplicator(mc_object: type[T], obj: T) -> T:
     result = mc_object.__new__(mc_object)
     if hasattr(obj, "__dict__"):
         result.__dict__.update(vars(obj))
