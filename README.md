@@ -1,7 +1,7 @@
 EasyProtoLib
 ============
 
-![Static Badge](https://img.shields.io/badge/Download_on-PyPI-blue?link=https%3A%2F%2Fpypi.org%2Fproject%2Feasyprotolib%2F%23files)
+[![Static Badge](https://img.shields.io/badge/Download_on-PyPI-blue)](https://pypi.org/project/easyprotolib/#files)
 
 ---
 
